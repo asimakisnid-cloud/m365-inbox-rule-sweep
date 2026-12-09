@@ -1,3 +1,36 @@
+<#PSScriptInfo
+
+.VERSION 1.0.0
+
+.GUID 758eaf1f-67d3-49d4-9cea-5830b6ff4d99
+
+.AUTHOR asimakisnid-cloud
+
+.COMPANYNAME
+
+.COPYRIGHT (c) 2026 asimakisnid-cloud. MIT licence.
+
+.TAGS ExchangeOnline Exchange M365 Office365 Microsoft365 Security InboxRules Forwarding BEC IncidentResponse Audit MSP
+
+.LICENSEURI https://github.com/asimakisnid-cloud/m365-inbox-rule-sweep/blob/main/LICENSE
+
+.PROJECTURI https://github.com/asimakisnid-cloud/m365-inbox-rule-sweep
+
+.ICONURI
+
+.EXTERNALMODULEDEPENDENCIES
+
+.REQUIREDSCRIPTS
+
+.EXTERNALSCRIPTDEPENDENCIES
+
+.RELEASENOTES
+1.0.0: First Gallery release. Read-only sweep of inbox rules and mailbox forwarding across all user and shared mailboxes, with CSV output.
+
+.PRIVATEDATA
+
+#>
+
 <#
 .SYNOPSIS
     Read-only sweep of every mailbox in an Exchange Online tenant for suspicious inbox rules and mailbox forwarding.
