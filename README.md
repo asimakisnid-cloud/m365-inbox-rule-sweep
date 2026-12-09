@@ -1,1 +1,84 @@
-# m365-inbox-rule-sweep
+# M365 Inbox Rule Sweep
+
+A free, **read-only** PowerShell script that checks every mailbox in a Microsoft 365 tenant for the inbox rules and forwarding that attackers leave behind after a business email compromise.
+
+I wrote it after taking over a client tenant where a mailbox had forwarding rules nobody had noticed. No dashboard flagged them; you only find them by checking every mailbox.
+
+## What it finds
+
+| Check | Flagged as CRITICAL when |
+|---|---|
+| Inbox rules that forward or redirect mail | a recipient is outside your accepted domains |
+| Inbox rules with no real name (`.`, `..`, a single symbol) | always, a common attacker habit |
+| Inbox rules that filter on *invoice, payment, bank, wire, IBAN, password* | they also delete or move the mail |
+| Inbox rules that delete mail or move it to RSS, Archive, Conversation History, Junk or Deleted Items | listed for review |
+| Mailbox-level forwarding (`ForwardingSmtpAddress`) | the address is outside your accepted domains |
+
+It reads only. It never changes a rule, a mailbox or a setting.
+
+## Requirements
+
+- PowerShell 7 (Windows PowerShell 5.1 also works)
+- The Exchange Online module: `Install-Module ExchangeOnlineManagement -Scope CurrentUser`
+- An account with the **Exchange Administrator** role, or a custom Exchange role group that includes `Get-InboxRule`
+
+> **Global Reader is not enough.** `Get-InboxRule` doesn't work for Global Reader or View-Only Organization Management. A script that hides errors (`-ErrorAction SilentlyContinue`) then returns an empty list, and the tenant *looks* clean. This script fails loudly instead: if the first mailboxes can't be read it stops, and any mailbox it couldn't read is listed in `mailboxes-not-read.csv`. Activate Exchange Administrator just for the sweep (PIM if you have it), then let it expire.
+
+## Run it
+
+```powershell
+.\Invoke-InboxRuleSweep.ps1 -UserPrincipalName admin@contoso.com
+```
+
+Already connected with `Connect-ExchangeOnline`? Add `-SkipConnect`. Choose the output folder with `-OutputPath`.
+
+Large tenants take a while: it makes one `Get-InboxRule` call per mailbox.
+
+## Output
+
+A folder named `InboxRuleSweep-<date>` with:
+
+- `inbox-rules-suspicious.csv`: every flagged rule, with severity, mailbox, rule name and the reason it was flagged
+- `mailbox-forwarding.csv`: every mailbox with forwarding set, marked internal or external
+- `mailboxes-not-read.csv`: only if some mailboxes could not be read
+
+A summary prints on screen, with CRITICAL items in red.
+
+## Found something?
+
+Treat the mailbox as compromised until you can explain every flagged item:
+
+1. Revoke the user's sessions and reset the password.
+2. Remove the rule or the forwarding. Export it to the CSV first; you already have it as evidence.
+3. Run a message trace for what was forwarded or deleted.
+4. Call (don't email) anyone who received a payment-change request from that mailbox.
+5. Check how the attacker got in: sign-in logs, MFA registrations, app consents.
+
+## Notes
+
+- `-IncludeHidden` is used so that rules created through MAPI and system rules are included. Newer Exchange Online builds show most of these without the switch, but the sweep is worth running either way: the danger is rules nobody checks, visible or not. The built-in "Junk E-mail Rule" is skipped unless it forwards, redirects or deletes.
+- Some flagged rules will be legitimate (a user who files newsletters into Archive). The CSV tells you *why* each rule was flagged so you can confirm it with the mailbox owner quickly.
+- This is one check, not a full tenant audit.
+
+## The full first-week audit
+
+This sweep is one part of the **M365 Tenant Security Kit** I put together for tenants we take over from another provider. The kit includes:
+
+- a 37-page runbook: the first hour, admin access, apps, an 11-policy Conditional Access set, mail and tenant defaults
+- **TenantAudit.ps1**: a read-only audit covering this sweep plus admin sprawl, risky app permissions, sign-ins no Conditional Access policy checked, mail and DNS settings, saved as CSV evidence
+- **New-TenantReport.ps1**: turns the audit into a client-ready before/after report
+- a Conditional Access deployer (report-only), baseline script, KQL alerts and templates
+
+**Free sample:** [The 7 mistakes when you inherit a Microsoft 365 tenant](https://asimakis2.gumroad.com/l/m365-7-mistakes?utm_source=github&utm_medium=readme) (PDF)
+
+**The full kit:** [M365 Tenant Security Kit](https://asimakis2.gumroad.com/l/oucrdq?code=LAUNCH30&utm_source=github&utm_medium=readme). The launch code **LAUNCH30** takes 30% off for the first 25 buyers, until 31 December.
+
+## Feedback
+
+Issues and pull requests are welcome, especially if the script breaks on your tenant or flags something it shouldn't.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). Provided as is, without warranty. Read the script before you run it.
+
+Microsoft, Microsoft 365 and Exchange Online are trademarks of the Microsoft group of companies. This project is independent and not affiliated with or endorsed by Microsoft.
