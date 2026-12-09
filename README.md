@@ -1,0 +1,1 @@
+# m365-inbox-rule-sweep
