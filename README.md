@@ -24,11 +24,23 @@ It reads only. It never changes a rule, a mailbox or a setting.
 
 > **Global Reader is not enough.** `Get-InboxRule` doesn't work for Global Reader or View-Only Organization Management. A script that hides errors (`-ErrorAction SilentlyContinue`) then returns an empty list, and the tenant *looks* clean. This script fails loudly instead: if the first mailboxes can't be read it stops, and any mailbox it couldn't read is listed in `mailboxes-not-read.csv`. Activate Exchange Administrator just for the sweep (PIM if you have it), then let it expire.
 
+## Install
+
+From the [PowerShell Gallery](https://www.powershellgallery.com/packages/Invoke-InboxRuleSweep):
+
+```powershell
+Install-Script -Name Invoke-InboxRuleSweep -Scope CurrentUser
+```
+
+Or download `Invoke-InboxRuleSweep.ps1` from this repo.
+
 ## Run it
 
 ```powershell
-.\Invoke-InboxRuleSweep.ps1 -UserPrincipalName admin@contoso.com
+Invoke-InboxRuleSweep.ps1 -UserPrincipalName admin@contoso.com
 ```
+
+If you downloaded the file instead, run it from its folder: `.\Invoke-InboxRuleSweep.ps1 -UserPrincipalName admin@contoso.com`
 
 Already connected with `Connect-ExchangeOnline`? Add `-SkipConnect`. Choose the output folder with `-OutputPath`.
 
