@@ -13,14 +13,18 @@ I wrote it after taking over a client tenant where a mailbox had forwarding rule
 | Inbox rules that filter on *invoice, payment, bank, wire, IBAN, password* | they also delete or move the mail |
 | Inbox rules that delete mail or move it to RSS, Archive, Conversation History, Junk or Deleted Items | listed for review |
 | Mailbox-level forwarding (`ForwardingSmtpAddress`) | the address is outside your accepted domains |
+| Inbox rules created, changed or **deleted** in the last 180 days (with `-IncludeAuditLog`) | the rule forwarded outside, had no real name, or hid finance mail. A rule that was created and later deleted is marked as such |
 
 It reads only. It never changes a rule, a mailbox or a setting.
+
+> Taking over a whole tenant? This sweep is one check from my [M365 Tenant Security Kit](https://asimakis2.gumroad.com/l/oucrdq?code=LAUNCH30&utm_source=github&utm_medium=readme-top). Start with the free PDF, [The 7 mistakes when you inherit a Microsoft 365 tenant](https://asimakis2.gumroad.com/l/m365-7-mistakes?utm_source=github&utm_medium=readme-top). More on the kit [below](#the-full-first-week-audit).
 
 ## Requirements
 
 - PowerShell 7 (Windows PowerShell 5.1 also works)
 - The Exchange Online module: `Install-Module ExchangeOnlineManagement -Scope CurrentUser`
 - An account with the **Exchange Administrator** role, or a custom Exchange role group that includes `Get-InboxRule`
+- For `-IncludeAuditLog`: the **Audit Logs** or **View-Only Audit Logs** role as well
 
 > **Global Reader is not enough.** `Get-InboxRule` doesn't work for Global Reader or View-Only Organization Management. A script that hides errors (`-ErrorAction SilentlyContinue`) then returns an empty list, and the tenant *looks* clean. This script fails loudly instead: if the first mailboxes can't be read it stops, and any mailbox it couldn't read is listed in `mailboxes-not-read.csv`. Activate Exchange Administrator just for the sweep (PIM if you have it), then let it expire.
 
@@ -46,6 +50,24 @@ Already connected with `Connect-ExchangeOnline`? Add `-SkipConnect`. Choose the 
 
 Large tenants take a while: it makes one `Get-InboxRule` call per mailbox.
 
+### Rules that were already deleted
+
+`Get-InboxRule` only shows rules that exist now. An attacker who removed their rule before you looked won't show up. Add `-IncludeAuditLog` to also search the unified audit log:
+
+```powershell
+Invoke-InboxRuleSweep.ps1 -UserPrincipalName admin@contoso.com -IncludeAuditLog
+```
+
+It searches the last 180 days (change it with `-AuditDays`, up to 365) for `New-InboxRule`, `Set-InboxRule`, `Remove-InboxRule` and `UpdateInboxRules`. The last one is how rules made in Outlook desktop are logged, and it's the one people forget. Each change is checked with the same rules as above, and a rule that was created and later deleted is marked.
+
+An empty audit result only means something if auditing was on, so the script checks first and warns you when:
+
+- your account can't run `Search-UnifiedAuditLog` (missing audit role): the check says NOT RUN instead of zero
+- unified audit logging is off (`Get-AdminAuditLogConfig`)
+- mailbox auditing is disabled for the organisation (`Get-OrganizationConfig`), so Outlook desktop changes were never logged
+
+Audit (Standard) keeps 180 days. E5 users keep Exchange events for a year.
+
 ## Output
 
 A folder named `InboxRuleSweep-<date>` with:
@@ -53,6 +75,7 @@ A folder named `InboxRuleSweep-<date>` with:
 - `inbox-rules-suspicious.csv`: every flagged rule, with severity, mailbox, rule name and the reason it was flagged
 - `mailbox-forwarding.csv`: every mailbox with forwarding set, marked internal or external
 - `mailboxes-not-read.csv`: only if some mailboxes could not be read
+- `audit-inbox-rule-changes.csv`: with `-IncludeAuditLog`, every inbox rule change found, with time, who made it, client IP, severity and why it was flagged
 
 A summary prints on screen, with CRITICAL items in red.
 
