@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 1.1.1
+.VERSION 1.1.2
 
 .GUID 758eaf1f-67d3-49d4-9cea-5830b6ff4d99
 
@@ -25,6 +25,7 @@
 .EXTERNALSCRIPTDEPENDENCIES
 
 .RELEASENOTES
+1.1.2: Damaged-rule warnings from Get-InboxRule are captured from the warning stream (1.1.1 could hide them without saving them). RuleId 0 on newly created Outlook rules is left blank.
 1.1.1: CSV files open correctly in Excel with non-English text (UTF-8 with BOM). Audit results get a RuleId column, UTC time and client IP without port. Rules that Get-InboxRule reports as broken are saved to rules-with-errors.csv.
 1.1.0: New -IncludeAuditLog switch. Searches the unified audit log for inbox rules that were created, changed or deleted (New-InboxRule, Set-InboxRule, Remove-InboxRule, UpdateInboxRules), so rules removed before you looked still show up. Checks that auditing is on and that your account can search it.
 1.0.0: First Gallery release. Read-only sweep of inbox rules and mailbox forwarding across all user and shared mailboxes, with CSV output.
@@ -153,9 +154,13 @@ foreach ($m in $Mailboxes) {
     $n++
     if ($n % 25 -eq 0) { Write-Host "  $n / $($Mailboxes.Count) mailboxes" -ForegroundColor DarkGray }
     try {
-        $ruleWarnings = $null
-        $mbRules = @(Get-InboxRule -Mailbox $m.UserPrincipalName -IncludeHidden -ErrorAction Stop -WarningAction SilentlyContinue -WarningVariable ruleWarnings)
-        foreach ($w in @($ruleWarnings)) { if ($w) { $BrokenRules.Add([pscustomobject]@{ Mailbox = $m.UserPrincipalName; Warning = "$w" }) } }
+        # Merge the warning stream into the output so "rule contains errors" warnings are saved, not lost.
+        # Anything not captured this way still prints on screen as before.
+        $raw = @(Get-InboxRule -Mailbox $m.UserPrincipalName -IncludeHidden -ErrorAction Stop 3>&1)
+        $mbRules = @($raw | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] })
+        foreach ($w in @($raw | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })) {
+            $BrokenRules.Add([pscustomobject]@{ Mailbox = $m.UserPrincipalName; Warning = $w.Message })
+        }
     }
     catch {
         $Failed.Add([pscustomobject]@{ Mailbox = $m.UserPrincipalName; Error = $_.Exception.Message })
@@ -262,6 +267,7 @@ if ($IncludeAuditLog) {
                         elseif ($p['Identity']) { ($p['Identity'] -split '\\')[-1] } elseif ($objectId) { ($objectId -split '\\')[-1] } else { '' }
             # Remove-InboxRule and Outlook desktop changes often log only a numeric rule ID, not the name.
             $ruleId = "$($p['RuleId'])"
+            if ($ruleId -eq '0') { $ruleId = '' }
             if ($ruleName -match '^\d{6,}$') { $ruleId = $ruleName; $ruleName = '' }
             $ip = if (Get-Prop $d 'ClientIP') { "$(Get-Prop $d 'ClientIP')" } else { "$(Get-Prop $d 'ClientIPAddress')" }
             if ($ip -match '^(\d{1,3}(\.\d{1,3}){3}):\d+$') { $ip = $Matches[1] } elseif ($ip -match '^\[(.+)\]:\d+$') { $ip = $Matches[1] }
