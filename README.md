@@ -75,7 +75,10 @@ A folder named `InboxRuleSweep-<date>` with:
 - `inbox-rules-suspicious.csv`: every flagged rule, with severity, mailbox, rule name and the reason it was flagged
 - `mailbox-forwarding.csv`: every mailbox with forwarding set, marked internal or external
 - `mailboxes-not-read.csv`: only if some mailboxes could not be read
-- `audit-inbox-rule-changes.csv`: with `-IncludeAuditLog`, every inbox rule change found, with time, who made it, client IP, severity and why it was flagged
+- `rules-with-errors.csv`: only if `Get-InboxRule` reports damaged rules ("contains errors"). Those can't be fully read, so check them in Outlook on the web
+- `audit-inbox-rule-changes.csv`: with `-IncludeAuditLog`, every inbox rule change found, with time (UTC), who made it, client IP, severity and why it was flagged. Deletions and Outlook desktop changes are often logged with a rule ID instead of a name, so there is a `RuleId` column too
+
+The CSV files are UTF-8 with BOM, so Excel shows non-English rule names correctly.
 
 A summary prints on screen, with CRITICAL items in red.
 

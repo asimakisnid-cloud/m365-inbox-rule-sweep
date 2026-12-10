@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 1.1.0
+.VERSION 1.1.1
 
 .GUID 758eaf1f-67d3-49d4-9cea-5830b6ff4d99
 
@@ -25,6 +25,7 @@
 .EXTERNALSCRIPTDEPENDENCIES
 
 .RELEASENOTES
+1.1.1: CSV files open correctly in Excel with non-English text (UTF-8 with BOM). Audit results get a RuleId column, UTC time and client IP without port. Rules that Get-InboxRule reports as broken are saved to rules-with-errors.csv.
 1.1.0: New -IncludeAuditLog switch. Searches the unified audit log for inbox rules that were created, changed or deleted (New-InboxRule, Set-InboxRule, Remove-InboxRule, UpdateInboxRules), so rules removed before you looked still show up. Checks that auditing is on and that your account can search it.
 1.0.0: First Gallery release. Read-only sweep of inbox rules and mailbox forwarding across all user and shared mailboxes, with CSV output.
 
@@ -146,12 +147,15 @@ $Forwarding = @($Mailboxes | Where-Object { $_.ForwardingSmtpAddress -or $_.Forw
 # 2. Inbox rules, including hidden ones
 $Rules = New-Object System.Collections.Generic.List[object]
 $Failed = New-Object System.Collections.Generic.List[object]
+$BrokenRules = New-Object System.Collections.Generic.List[object]
 $n = 0
 foreach ($m in $Mailboxes) {
     $n++
     if ($n % 25 -eq 0) { Write-Host "  $n / $($Mailboxes.Count) mailboxes" -ForegroundColor DarkGray }
     try {
-        $mbRules = @(Get-InboxRule -Mailbox $m.UserPrincipalName -IncludeHidden -ErrorAction Stop)
+        $ruleWarnings = $null
+        $mbRules = @(Get-InboxRule -Mailbox $m.UserPrincipalName -IncludeHidden -ErrorAction Stop -WarningAction SilentlyContinue -WarningVariable ruleWarnings)
+        foreach ($w in @($ruleWarnings)) { if ($w) { $BrokenRules.Add([pscustomobject]@{ Mailbox = $m.UserPrincipalName; Warning = "$w" }) } }
     }
     catch {
         $Failed.Add([pscustomobject]@{ Mailbox = $m.UserPrincipalName; Error = $_.Exception.Message })
@@ -256,6 +260,13 @@ if ($IncludeAuditLog) {
             $objectId = "$(Get-Prop $d 'ObjectId')"
             $ruleName = if ($p['Name']) { $p['Name'] } elseif ($p['RuleName']) { $p['RuleName'] }
                         elseif ($p['Identity']) { ($p['Identity'] -split '\\')[-1] } elseif ($objectId) { ($objectId -split '\\')[-1] } else { '' }
+            # Remove-InboxRule and Outlook desktop changes often log only a numeric rule ID, not the name.
+            $ruleId = "$($p['RuleId'])"
+            if ($ruleName -match '^\d{6,}$') { $ruleId = $ruleName; $ruleName = '' }
+            $ip = if (Get-Prop $d 'ClientIP') { "$(Get-Prop $d 'ClientIP')" } else { "$(Get-Prop $d 'ClientIPAddress')" }
+            if ($ip -match '^(\d{1,3}(\.\d{1,3}){3}):\d+$') { $ip = $Matches[1] } elseif ($ip -match '^\[(.+)\]:\d+$') { $ip = $Matches[1] }
+            $utc = Get-Prop $d 'CreationTime'
+            $time = try { ([datetime]$utc).ToString('yyyy-MM-dd HH:mm:ss') } catch { "$($rec.CreationDate)" }
             $mailbox  = if ($p['Mailbox']) { $p['Mailbox'] } elseif (Get-Prop $d 'MailboxOwnerUPN') { "$(Get-Prop $d 'MailboxOwnerUPN')" } else { "$($rec.UserIds)" }
             $change   = if ($op -eq 'UpdateInboxRules') { $changeNames["$($p['RuleOperation'])"] } else { $changeNames[$op] }
             if (-not $change) { $change = 'Changed' }
@@ -280,23 +291,25 @@ if ($IncludeAuditLog) {
 
             $AuditEvents.Add([pscustomobject]@{
                     Severity  = if ($critical) { 'CRITICAL' } elseif ($reasons.Count) { 'Review' } else { 'Info' }
-                    Time      = $rec.CreationDate
+                    TimeUTC   = $time
                     Change    = $change
                     Mailbox   = $mailbox
                     RuleName  = $ruleName
+                    RuleId    = if ($ruleId) { "ID $ruleId" } else { '' }
                     Actor     = "$($rec.UserIds)"
-                    ClientIP  = if (Get-Prop $d 'ClientIP') { "$(Get-Prop $d 'ClientIP')" } else { "$(Get-Prop $d 'ClientIPAddress')" }
+                    ClientIP  = $ip
                     Operation = $op
                     Why       = $reasons -join '; '
-                    Details   = (($p.Keys | Sort-Object | ForEach-Object { "$_=$($p[$_])" }) -join ' | ')
+                    Details   = (((($p.Keys | Sort-Object | ForEach-Object { "$_=$($p[$_])" }) -join ' | ') -replace '[\r\n]+', ' ') |
+                        ForEach-Object { if ($_.Length -gt 1000) { $_.Substring(0, 1000) + '...' } else { $_ } })
                 })
         }
 
         # A rule that was created and later deleted is what this check is for: mark the deletion too.
         foreach ($g in ($AuditEvents | Where-Object RuleName | Group-Object Mailbox, RuleName)) {
-            $created = @($g.Group | Where-Object Change -eq 'Created' | Sort-Object Time)
-            $deleted = @($g.Group | Where-Object Change -eq 'Deleted' | Sort-Object Time)
-            if ($created.Count -and $deleted.Count -and $deleted[-1].Time -ge $created[0].Time) {
+            $created = @($g.Group | Where-Object Change -eq 'Created' | Sort-Object TimeUTC)
+            $deleted = @($g.Group | Where-Object Change -eq 'Deleted' | Sort-Object TimeUTC)
+            if ($created.Count -and $deleted.Count -and $deleted[-1].TimeUTC -ge $created[0].TimeUTC) {
                 $worst = if (@($g.Group | Where-Object Severity -eq 'CRITICAL').Count) { 'CRITICAL' } else { 'Review' }
                 foreach ($e in $deleted) {
                     $e.Why = (@($e.Why, 'rule was created and later deleted') | Where-Object { $_ }) -join '; '
@@ -309,18 +322,21 @@ if ($IncludeAuditLog) {
 }
 
 # 4. Save and summarise
+# UTF-8 with BOM so Excel shows non-English rule names and words correctly.
+$CsvEncoding = if ($PSVersionTable.PSVersion.Major -ge 6) { 'utf8BOM' } else { 'UTF8' }
 function Save-Csv {
     param([object[]]$Rows, [string]$Name, [string[]]$Columns)
     $file = Join-Path $OutputPath $Name
-    if (@($Rows).Count) { $Rows | Export-Csv $file -NoTypeInformation -Encoding UTF8 }
-    else { ($Columns | ForEach-Object { '"' + $_ + '"' }) -join ',' | Set-Content $file -Encoding UTF8 }
+    if (@($Rows).Count) { $Rows | Export-Csv $file -NoTypeInformation -Encoding $CsvEncoding }
+    else { ($Columns | ForEach-Object { '"' + $_ + '"' }) -join ',' | Set-Content $file -Encoding $CsvEncoding }
 }
 Save-Csv $Rules 'inbox-rules-suspicious.csv' 'Severity', 'Mailbox', 'RuleName', 'Enabled', 'Why', 'ForwardTo', 'RedirectTo', 'MoveToFolder', 'Delete', 'Words', 'RuleIdentity'
 Save-Csv $Forwarding 'mailbox-forwarding.csv' 'Mailbox', 'ForwardingSmtpAddress', 'ForwardingAddress', 'DeliverToMailboxAndForward', 'External'
 if ($IncludeAuditLog) {
-    Save-Csv @($AuditEvents | Sort-Object Time) 'audit-inbox-rule-changes.csv' 'Severity', 'Time', 'Change', 'Mailbox', 'RuleName', 'Actor', 'ClientIP', 'Operation', 'Why', 'Details'
+    Save-Csv @($AuditEvents | Sort-Object TimeUTC) 'audit-inbox-rule-changes.csv' 'Severity', 'TimeUTC', 'Change', 'Mailbox', 'RuleName', 'RuleId', 'Actor', 'ClientIP', 'Operation', 'Why', 'Details'
 }
-if ($Failed.Count) { $Failed | Export-Csv (Join-Path $OutputPath 'mailboxes-not-read.csv') -NoTypeInformation -Encoding UTF8 }
+if ($Failed.Count) { $Failed | Export-Csv (Join-Path $OutputPath 'mailboxes-not-read.csv') -NoTypeInformation -Encoding $CsvEncoding }
+if ($BrokenRules.Count) { $BrokenRules | Export-Csv (Join-Path $OutputPath 'rules-with-errors.csv') -NoTypeInformation -Encoding $CsvEncoding }
 
 $crit = @($Rules | Where-Object Severity -eq 'CRITICAL')
 $extFwd = @($Forwarding | Where-Object External)
@@ -334,6 +350,9 @@ Write-Host ("External mailbox forwarding : {0}" -f $extFwd.Count) -ForegroundCol
 if ($Failed.Count) {
     Write-Host ("WARNING: {0} mailbox(es) could not be read. A mailbox that was not read is not a clean mailbox. See mailboxes-not-read.csv." -f $Failed.Count) -ForegroundColor Yellow
 }
+if ($BrokenRules.Count) {
+    Write-Host ("NOTE: {0} rule(s) are damaged and could not be fully read (see rules-with-errors.csv). Open them in Outlook on the web, or delete and re-create them." -f $BrokenRules.Count) -ForegroundColor Yellow
+}
 $auditCrit = @($AuditEvents | Where-Object Severity -eq 'CRITICAL')
 Write-Host ("Audit log         : {0}" -f $AuditStatus) -ForegroundColor $(if ($AuditStatus -like 'NOT RUN*') { 'Yellow' } elseif ($auditCrit.Count) { 'Red' } else { 'Gray' })
 if ($IncludeAuditLog -and $AuditStatus -notlike 'NOT RUN*') {
@@ -342,7 +361,7 @@ if ($IncludeAuditLog -and $AuditStatus -notlike 'NOT RUN*') {
 foreach ($w in $AuditWarnings) { Write-Host "WARNING: $w" -ForegroundColor Yellow }
 foreach ($c in $crit) { Write-Host ("  [CRITICAL] {0}: '{1}' ({2})" -f $c.Mailbox, $c.RuleName, $c.Why) -ForegroundColor Red }
 foreach ($f in $extFwd) { Write-Host ("  [CRITICAL] {0} forwards to {1}" -f $f.Mailbox, $f.ForwardingSmtpAddress) -ForegroundColor Red }
-foreach ($a in $auditCrit) { Write-Host ("  [CRITICAL] {0}: rule '{1}' {2} {3:yyyy-MM-dd HH:mm} by {4} ({5})" -f $a.Mailbox, $a.RuleName, $a.Change.ToLower(), $a.Time, $a.Actor, $a.Why) -ForegroundColor Red }
+foreach ($a in $auditCrit) { Write-Host ("  [CRITICAL] {0}: rule '{1}' {2} {3} UTC by {4} ({5})" -f $a.Mailbox, $(if ($a.RuleName) { $a.RuleName } else { $a.RuleId }), $a.Change.ToLower(), $a.TimeUTC, $a.Actor, $a.Why) -ForegroundColor Red }
 if ($crit.Count -or $extFwd.Count -or $auditCrit.Count) {
     Write-Host ''
     Write-Host 'Treat these mailboxes as compromised until you can explain each item: revoke sessions, reset the password,' -ForegroundColor Yellow
