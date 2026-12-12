@@ -17,6 +17,8 @@ I wrote it after taking over a client tenant where a mailbox had forwarding rule
 
 It reads only. It never changes a rule, a mailbox or a setting.
 
+The repo also has a second free script, [`Get-AppPermissionSweep.ps1`](#second-script-app-permission-sweep), that lists apps holding Global Admin level or tenant-wide permissions.
+
 > Taking over a whole tenant? This sweep is one check from my [M365 Tenant Security Kit](https://asimakis2.gumroad.com/l/oucrdq?code=LAUNCH30&utm_source=github&utm_medium=readme-top). Start with the free PDF, [The 7 mistakes when you inherit a Microsoft 365 tenant](https://asimakis2.gumroad.com/l/m365-7-mistakes?utm_source=github&utm_medium=readme-top). More on the kit [below](#the-full-first-week-audit).
 
 ## Requirements
@@ -97,6 +99,32 @@ Treat the mailbox as compromised until you can explain every flagged item:
 - `-IncludeHidden` is used so that rules created through MAPI and system rules are included. Newer Exchange Online builds show most of these without the switch, but the sweep is worth running either way: the danger is rules nobody checks, visible or not. The built-in "Junk E-mail Rule" is skipped unless it forwards, redirects or deletes.
 - Some flagged rules will be legitimate (a user who files newsletters into Archive). The CSV tells you *why* each rule was flagged so you can confirm it with the mailbox owner quickly.
 - This is one check, not a full tenant audit.
+
+## Second script: app permission sweep
+
+`Get-AppPermissionSweep.ps1` lists the apps in the tenant that hold admin-level or tenant-wide permissions. Application permissions work without any signed-in user, so they never see MFA or Conditional Access. An app with `RoleManagement.ReadWrite.Directory`, `AppRoleAssignment.ReadWrite.All` or `Application.ReadWrite.All` can give itself anything else, so it's effectively a Global Admin.
+
+It checks:
+
+| Where | Flagged |
+|---|---|
+| Microsoft Graph application permissions | Global Admin level (role management, app management, directory, users, MFA methods, Conditional Access, domains) and tenant-wide mail, files, sites and chats |
+| Exchange Online | `full_access_as_app` (every mailbox through EWS), `Exchange.ManageAsApp`, mail permissions |
+| SharePoint Online | `Sites.*.All` |
+| Azure AD Graph (legacy) | the write permissions, if the old API is still in the tenant |
+| Directory roles | any role held by an app, for example Global Administrator or Exchange Administrator |
+
+Severity: **CRITICAL** for Global Admin level access held by an app from another tenant without a verified publisher, or for Global Administrator / Privileged Role Administrator / Privileged Authentication Administrator held by an app. **HIGH** for other admin-level access, **REVIEW** for tenant-wide data access. Microsoft's own first-party apps are left out (add `-IncludeMicrosoftApps` to list them).
+
+```powershell
+.\Get-AppPermissionSweep.ps1
+```
+
+It needs the Microsoft Graph PowerShell modules (`Install-Module Microsoft.Graph -Scope CurrentUser`) and an account that can consent to `Application.Read.All` and `Directory.Read.All` (Global Reader is enough for reading). Run it in PowerShell 7 or a normal console: `Connect-MgGraph` fails in PowerShell ISE. Already connected? Add `-SkipConnect`.
+
+Output: `app-permissions.csv` with the app, who owns it (this tenant, another tenant or Microsoft), the verified publisher, the permission, when it was granted and why it matters. It reads only.
+
+For each app, ask who owns it, whether it's still used and whether it needs that scope. A backup tool with `Files.ReadWrite.All` is normal. A reporting tool with `Directory.ReadWrite.All` is worth asking about. A recent grant on an app nobody remembers: check the audit log for who consented.
 
 ## The full first-week audit
 
