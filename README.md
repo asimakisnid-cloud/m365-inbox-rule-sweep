@@ -17,7 +17,7 @@ I wrote it after taking over a client tenant where a mailbox had forwarding rule
 
 It reads only. It never changes a rule, a mailbox or a setting.
 
-The repo also has a second free script, [`Get-AppPermissionSweep.ps1`](#second-script-app-permission-sweep), that lists apps holding Global Admin level or tenant-wide permissions.
+The repo has two more free scripts: [`Get-AppPermissionSweep.ps1`](#second-script-app-permission-sweep) lists apps holding Global Admin level or tenant-wide permissions, and [`Get-MailExposureSweep.ps1`](#third-script-mail-exposure-sweep) checks Direct Send, SMTP AUTH, forwarding and mailbox delegations.
 
 > Taking over a whole tenant? This sweep is one check from my [M365 Tenant Security Kit](https://asimakis2.gumroad.com/l/oucrdq?code=LAUNCH30&utm_source=github&utm_medium=readme-top). Start with the free PDF, [The 7 mistakes when you inherit a Microsoft 365 tenant](https://asimakis2.gumroad.com/l/m365-7-mistakes?utm_source=github&utm_medium=readme-top). More on the kit [below](#the-full-first-week-audit).
 
@@ -125,6 +125,29 @@ It needs the Microsoft Graph PowerShell modules (`Install-Module Microsoft.Graph
 Output: `app-permissions.csv` with the app, who owns it (this tenant, another tenant or Microsoft), the verified publisher, the permission, when it was granted and why it matters. It reads only.
 
 For each app, ask who owns it, whether it's still used and whether it needs that scope. A backup tool with `Files.ReadWrite.All` is normal. A reporting tool with `Directory.ReadWrite.All` is worth asking about. A recent grant on an app nobody remembers: check the audit log for who consented.
+
+## Third script: mail exposure sweep
+
+`Get-MailExposureSweep.ps1` checks the Exchange Online settings that let mail leak out or let fake mail in. It reads only.
+
+| Check | Flagged |
+|---|---|
+| Direct Send | `RejectDirectSend` is off, so any server can deliver mail "from" your own domain to your users without signing in |
+| SMTP AUTH | on for the whole organisation, and every mailbox where it's switched on one by one |
+| Mailbox auditing | `AuditDisabled` is true |
+| Auto-forwarding | outbound spam policies set to `On` (HIGH) or left on `Automatic` (REVIEW) |
+| Mailbox forwarding | `ForwardingSmtpAddress` to a domain you don't own (HIGH), internal forwarding and `ForwardingAddress` (REVIEW) |
+| Delegations | Full Access and Send As held on someone else's mailbox |
+
+```powershell
+.\Get-MailExposureSweep.ps1
+```
+
+It needs the ExchangeOnlineManagement module and an account that can read Exchange configuration (Global Reader or View-Only Organization Management is enough). Already connected? Add `-SkipConnect`. On a big tenant, `-SkipDelegations` skips the per-mailbox Full Access check, which is the slow part.
+
+Output: `mail-exposure.csv` with every check, including the ones that passed (OK), so you can run it again next month and compare.
+
+Before you turn on `RejectDirectSend` or turn off SMTP AUTH, find out what still uses them. It's usually a scanner, a printer or an old app sending invoices.
 
 ## The full first-week audit
 
