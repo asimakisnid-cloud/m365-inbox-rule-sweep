@@ -4,6 +4,8 @@ A free, **read-only** PowerShell script that checks every mailbox in a Microsoft
 
 I wrote it after taking over a client tenant where a mailbox had forwarding rules nobody had noticed. No dashboard flagged them; you only find them by checking every mailbox.
 
+If you just inherited a tenant: there's a free 5-page PDF on [the 7 mistakes that cause the most damage](https://asimakis2.gumroad.com/l/m365-7-mistakes?utm_source=github&utm_medium=readme-intro) in the first weeks.
+
 ## What it finds
 
 | Check | Flagged as CRITICAL when |
