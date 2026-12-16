@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 1.0.0
+.VERSION 1.0.1
 
 .GUID 7d2f4a91-6b3e-4c58-8e17-2a9c5f0b3d64
 
@@ -25,6 +25,7 @@
 .EXTERNALSCRIPTDEPENDENCIES
 
 .RELEASENOTES
+1.0.1: Look up Full Access by ExternalDirectoryObjectId and warn about mailboxes that could not be read, instead of skipping them silently.
 1.0.0: First release. Read-only check of Direct Send, SMTP AUTH, mailbox auditing, external auto-forwarding, mailbox forwarding and mailbox delegations, with CSV output.
 
 .PRIVATEDATA
@@ -188,10 +189,16 @@ if ($SkipDelegations) {
 } else {
     Write-Host ("Checking Full Access on {0} mailboxes (the slow part)..." -f $mailboxes.Count) -ForegroundColor Cyan
     $i = 0
+    $permFailed = 0
     foreach ($m in $mailboxes) {
         $i++
         if ($mailboxes.Count -gt 20) { Write-Progress -Activity 'Full Access' -Status $m.PrimarySmtpAddress -PercentComplete (100 * $i / $mailboxes.Count) }
-        $perms = @(Get-EXOMailboxPermission -Identity $m.ExternalDirectoryObjectId -ErrorAction SilentlyContinue)
+        try {
+            $perms = @(Get-EXOMailboxPermission -ExternalDirectoryObjectId $m.ExternalDirectoryObjectId -ErrorAction Stop)
+        } catch {
+            $permFailed++
+            continue
+        }
         foreach ($p in $perms) {
             if ($p.IsInherited -or $p.Deny) { continue }
             if ([string]$p.User -match '^NT AUTHORITY\\SELF$|^S-1-5-') { continue }
@@ -200,6 +207,7 @@ if ($SkipDelegations) {
         }
     }
     Write-Progress -Activity 'Full Access' -Completed
+    if ($permFailed) { Write-Warning "Could not read Full Access on $permFailed mailbox(es). Those are missing from the CSV." }
 
     Write-Host 'Checking Send As...' -ForegroundColor Cyan
     foreach ($r in @(Get-EXORecipientPermission -ResultSize Unlimited)) {
