@@ -145,7 +145,7 @@ For each app, ask who owns it, whether it's still used and whether it needs that
 
 It needs the ExchangeOnlineManagement module and an account that can read Exchange configuration (Global Reader or View-Only Organization Management is enough). Already connected? Add `-SkipConnect`. On a big tenant, `-SkipDelegations` skips the per-mailbox Full Access check, which is the slow part.
 
-Output: `mail-exposure.csv` with every check, including the ones that passed (OK), so you can run it again next month and compare.
+Output: `mail-exposure.csv` with every check, including the ones that passed (OK), so you can run it again next month and compare. A `MailboxType` column shows whether a delegation or forward is on a user or a shared mailbox, and the console summary breaks the REVIEW lines down by check.
 
 Before you turn on `RejectDirectSend` or turn off SMTP AUTH, find out what still uses them. It's usually a scanner, a printer or an old app sending invoices.
 

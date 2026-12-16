@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 1.0.1
+.VERSION 1.0.2
 
 .GUID 7d2f4a91-6b3e-4c58-8e17-2a9c5f0b3d64
 
@@ -25,6 +25,7 @@
 .EXTERNALSCRIPTDEPENDENCIES
 
 .RELEASENOTES
+1.0.2: Add a MailboxType column (UserMailbox, SharedMailbox and so on), break the REVIEW count down by check in the summary, and write an OK line when no mailbox forwards mail.
 1.0.1: Look up Full Access by ExternalDirectoryObjectId and warn about mailboxes that could not be read, instead of skipping them silently.
 1.0.0: First release. Read-only check of Direct Send, SMTP AUTH, mailbox auditing, external auto-forwarding, mailbox forwarding and mailbox delegations, with CSV output.
 
@@ -106,14 +107,15 @@ Write-Host "Organisation: $($org.Name)" -ForegroundColor Cyan
 
 $Findings = [System.Collections.Generic.List[object]]::new()
 function Add-Finding {
-    param($Severity, $Check, $Target, $Setting, $Value, $Why)
+    param($Severity, $Check, $Target, $Setting, $Value, $Why, $MailboxType = '')
     $Findings.Add([pscustomobject]@{
-        Severity = $Severity
-        Check    = $Check
-        Target   = $Target
-        Setting  = $Setting
-        Value    = $Value
-        Why      = $Why
+        Severity    = $Severity
+        Check       = $Check
+        Target      = $Target
+        MailboxType = $MailboxType
+        Setting     = $Setting
+        Value       = $Value
+        Why         = $Why
     })
 }
 
@@ -166,20 +168,34 @@ foreach ($p in @(Get-HostedOutboundSpamFilterPolicy)) {
 Write-Host 'Checking mailbox forwarding...' -ForegroundColor Cyan
 $accepted = @(Get-AcceptedDomain | ForEach-Object { ([string]$_.DomainName).ToLower() })
 $mailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties ForwardingSmtpAddress, ForwardingAddress, DeliverToMailboxAndForward)
+# Mailbox type by every name a permission cmdlet might print, so delegation rows can say whether it is a shared mailbox.
+$typeOf = @{}
 foreach ($m in $mailboxes) {
+    foreach ($k in @($m.PrimarySmtpAddress, $m.Identity, $m.Name, $m.Alias, $m.UserPrincipalName)) {
+        if ($k) { $typeOf[([string]$k).ToLower()] = [string]$m.RecipientTypeDetails }
+    }
+}
+$fwdCount = 0
+foreach ($m in $mailboxes) {
+    $mt = [string]$m.RecipientTypeDetails
     $keep = if ($m.DeliverToMailboxAndForward) { 'keeps a copy' } else { 'keeps no copy' }
     if ($m.ForwardingSmtpAddress) {
+        $fwdCount++
         $addr = ([string]$m.ForwardingSmtpAddress) -replace '^smtp:', ''
         $domain = ($addr -split '@')[-1].ToLower()
         if ($domain -in $accepted) {
-            Add-Finding 'REVIEW' 'Mailbox forwarding' $m.PrimarySmtpAddress 'ForwardingSmtpAddress' $addr "Forwards all mail to an internal address ($keep)."
+            Add-Finding 'REVIEW' 'Mailbox forwarding' $m.PrimarySmtpAddress 'ForwardingSmtpAddress' $addr "Forwards all mail to an internal address ($keep)." $mt
         } else {
-            Add-Finding 'HIGH' 'Mailbox forwarding' $m.PrimarySmtpAddress 'ForwardingSmtpAddress' $addr "Forwards all mail to an outside address ($keep). Confirm someone asked for this."
+            Add-Finding 'HIGH' 'Mailbox forwarding' $m.PrimarySmtpAddress 'ForwardingSmtpAddress' $addr "Forwards all mail to an outside address ($keep). Confirm someone asked for this." $mt
         }
     }
     if ($m.ForwardingAddress) {
-        Add-Finding 'REVIEW' 'Mailbox forwarding' $m.PrimarySmtpAddress 'ForwardingAddress' ([string]$m.ForwardingAddress) "Forwards all mail to a recipient object ($keep). Check whether that is a mail contact outside the tenant."
+        $fwdCount++
+        Add-Finding 'REVIEW' 'Mailbox forwarding' $m.PrimarySmtpAddress 'ForwardingAddress' ([string]$m.ForwardingAddress) "Forwards all mail to a recipient object ($keep). Check whether that is a mail contact outside the tenant." $mt
     }
+}
+if (-not $fwdCount) {
+    Add-Finding 'OK' 'Mailbox forwarding' 'All mailboxes' 'ForwardingSmtpAddress / ForwardingAddress' 'None set' ("None of the {0} mailboxes forward mail at mailbox level. Inbox rules are a separate check: Invoke-InboxRuleSweep.ps1." -f $mailboxes.Count)
 }
 
 # ---------- 6. Delegations ----------
@@ -203,7 +219,7 @@ if ($SkipDelegations) {
             if ($p.IsInherited -or $p.Deny) { continue }
             if ([string]$p.User -match '^NT AUTHORITY\\SELF$|^S-1-5-') { continue }
             if ([string]$p.AccessRights -notmatch 'FullAccess') { continue }
-            Add-Finding 'REVIEW' 'Full Access' $m.PrimarySmtpAddress 'Delegate' ([string]$p.User) 'Can open and read this mailbox. Check the person still needs it, especially after someone leaves.'
+            Add-Finding 'REVIEW' 'Full Access' $m.PrimarySmtpAddress 'Delegate' ([string]$p.User) 'Can open and read this mailbox. Check the person still needs it, especially after someone leaves.' ([string]$m.RecipientTypeDetails)
         }
     }
     Write-Progress -Activity 'Full Access' -Completed
@@ -213,11 +229,16 @@ if ($SkipDelegations) {
     foreach ($r in @(Get-EXORecipientPermission -ResultSize Unlimited)) {
         if ([string]$r.Trustee -match '^NT AUTHORITY\\SELF$|^S-1-5-') { continue }
         if ([string]$r.AccessRights -notmatch 'SendAs') { continue }
-        Add-Finding 'REVIEW' 'Send As' $r.Identity 'Trustee' ([string]$r.Trustee) 'Can send mail as this mailbox, and the recipient sees no sign of it.'
+        Add-Finding 'REVIEW' 'Send As' $r.Identity 'Trustee' ([string]$r.Trustee) 'Can send mail as this mailbox, and the recipient sees no sign of it.' $typeOf[([string]$r.Identity).ToLower()]
     }
 }
 
 # ---------- Output ----------
+
+# The SMTP AUTH check runs before the mailbox list exists, so fill in its mailbox type here.
+foreach ($f in $Findings) {
+    if (-not $f.MailboxType -and $f.Target -and $typeOf.ContainsKey(([string]$f.Target).ToLower())) { $f.MailboxType = $typeOf[([string]$f.Target).ToLower()] }
+}
 
 $order = @{ HIGH = 0; REVIEW = 1; OK = 2 }
 $sorted = @($Findings | Sort-Object @{ e = { $order[$_.Severity] } }, Check, Target)
@@ -231,6 +252,17 @@ foreach ($s in 'HIGH', 'REVIEW', 'OK') {
     $n = @($sorted | Where-Object Severity -eq $s).Count
     $colour = switch ($s) { 'HIGH' { 'Red' } 'REVIEW' { 'Yellow' } default { 'Green' } }
     Write-Host ("{0,-18}: {1}" -f $s, $n) -ForegroundColor $colour
+}
+
+$review = @($sorted | Where-Object Severity -eq 'REVIEW')
+if ($review.Count) {
+    Write-Host ''
+    Write-Host 'REVIEW by check:'
+    foreach ($g in @($review | Group-Object Check | Sort-Object Count -Descending)) {
+        $shared = @($g.Group | Where-Object MailboxType -eq 'SharedMailbox').Count
+        $note = if ($shared -and $g.Name -in 'Full Access', 'Send As') { " ($shared on shared mailboxes, usually expected)" } else { '' }
+        Write-Host ("  {0,-18}: {1}{2}" -f $g.Name, $g.Count, $note)
+    }
 }
 
 $high = @($sorted | Where-Object Severity -eq 'HIGH')
