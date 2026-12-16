@@ -72,6 +72,17 @@ An empty audit result only means something if auditing was on, so the script che
 
 Audit (Standard) keeps 180 days. E5 users keep Exchange events for a year.
 
+## What this script doesn't cover
+
+It looks at inbox rules and forwarding, nothing else. When I take over a tenant, this is what else I check in the first week:
+
+- who holds Global Admin and the other admin roles, including old accounts, shared admin@ accounts and partner access
+- sign-ins that no Conditional Access policy checked, and the groups excluded from MFA
+- your own domain on a spam allow-list, which lets anyone email as the CEO straight to the inbox
+- whether logs are kept long enough to investigate anything
+
+App permissions and mail settings are covered by the [second](#second-script-app-permission-sweep) and [third](#third-script-mail-exposure-sweep) scripts below. The rest is in TenantAudit.ps1, part of the paid [M365 Tenant Security Kit](https://asimakis2.gumroad.com/l/microsoft-365-security-audit-kit?utm_source=github&utm_medium=readme-gaps). It's read-only too. Not ready for that? The [free 5-page PDF](https://asimakis2.gumroad.com/l/m365-7-mistakes?utm_source=github&utm_medium=readme-gaps) covers the 7 mistakes that do the most damage in the first weeks.
+
 ## Output
 
 A folder named `InboxRuleSweep-<date>` with:
